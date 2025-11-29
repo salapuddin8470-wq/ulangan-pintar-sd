@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aplikasi Ulangan SD (Mode Admin & Siswa)</title>
+    <!-- Memuat Tailwind CSS untuk styling yang responsif dan modern -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Menggunakan font Inter -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; 
+        }
+        .answer-button {
+            transition: all 0.2s;
+        }
+        .answer-button:hover:not(.selected) {
+            background-color: #d1e5f4; 
+        }
+        .answer-button.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff; 
+            box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.2), 0 2px 4px -2px rgba(59, 130, 246, 0.1);
+        }
+        .modal-overlay {
+            background-color: rgba(0, 0, 0, 0.6);
+        }
+        /* Custom spinner for clear loading feedback */
+        .loader-spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 16px;
+            height: 16px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+
+    <!-- FIREBASE IMPORTS (WAJIB UNTUK PENYIMPANAN DATA ONLINE) -->
+    <script type="module">
+        // Import semua modul Firebase yang diperlukan dari CDN
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, limit, orderBy, serverTimestamp, setLogLevel, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Mendaftarkan fungsi-fungsi Firebase ke window global agar dapat diakses oleh script lain
+        window.initializeApp = initializeApp;
+        window.getAuth = getAuth;
+        window.signInAnonymously = signInAnonymously;
+        window.signInWithCustomToken = signInWithCustomToken;
+        window.onAuthStateChanged = onAuthStateChanged;
+        window.getFirestore = getFirestore;
+        window.addDoc = addDoc;
+        window.onSnapshot = onSnapshot;
+        window.collection = collection;
+        window.query = query;
+        window.limit = limit;
+        window.orderBy = orderBy;
+        window.serverTimestamp = serverTimestamp;
+        window.setLogLevel = setLogLevel;
+        window.setDoc = setDoc;
+        window.doc = doc;
+        window.deleteDoc = deleteDoc;
+    </script>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex justify-center items-center">
+
+    <div id="app-container" class="w-full max-w-xl bg-white rounded-xl shadow-2xl p-6 sm:p-10">
+        
+        <!-- Layar Awal: Input Identitas, Upload Soal, dan Riwayat -->
+        <div id="start-screen" class="p-6 sm:p-8 border border-gray-200 rounded-lg">
+            <h2 class="text-2xl font-bold text-center text-blue-700 mb-1">Mulai Ulangan Cerdas</h2>
+            <p class="text-center text-xs text-gray-500 mb-6">by Rikoba</p>
+            
+            <div id="auth-status" class="text-center text-sm mb-4">
+                <p class="text-yellow-600 font-semibold flex items-center justify-center" id="connection-status-text">
+                    <span id="loading-spinner" class="loader-spinner mr-2"></span>
+                    Menghubungkan ke server (Firebase)...
+                </p>
+            </div>
+
+            <div class="mb-4">
+                <label for="student-name" class="block text-sm font-medium text-gray-700 mb-1">Nama Siswa</label>
+                <input type="text" id="student-name" placeholder="Contoh: Budi Santoso"
+                       class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg">
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div>
+                    <label for="student-class" class="block text-sm font-medium text-gray-700 mb-1">Kelas</label>
+                    <input type="text" id="student-class" placeholder="Contoh: 4A"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg">
+                </div>
+                <div>
+                    <label for="student-subject" class="block text-sm font-medium text-gray-700 mb-1">Mata Pelajaran (Wajib Diisi)</label>
+                    <input type="text" id="student-subject" placeholder="Contoh: IPA"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg">
+                </div>
+            </div>
+            
+            <!-- Pesan Status Waktu Ujian -->
+            <p id="time-message" class="mt-2 mb-4 text-center text-red-600 font-semibold hidden">
+                ⚠️ Ulangan <span id="subject-schedule-name"></span> belum dimulai. Waktu mulai: <span id="scheduled-time-display">N/A</span>
+            </p>
+
+            <!-- Tombol MULAI ULANGAN -->
+            <button id="start-button" onclick="startQuiz()"
+                    class="w-full py-3 mb-4 bg-green-600 text-white font-bold rounded-lg shadow-lg hover:bg-green-700 transition duration-150 disabled:opacity-50" disabled>
+                Mulai Ulangan Sekarang (Memuat...)
+            </button>
+            <p id="start-message" class="mt-4 text-center text-red-600 font-medium hidden"></p>
+
+            <!-- Bagian Admin Login (Khusus untuk Guru) -->
+            <div id="admin-login-section" class="border-t pt-4 text-center">
+                <p class="text-sm text-gray-500 mb-2">
+                    <a href="#" onclick="showAdminPrompt(event)" class="text-blue-600 hover:underline">
+                        Masuk sebagai Administrator (Guru)
+                    </a>
+                </p>
+                
+                <div id="admin-prompt" class="hidden flex flex-col items-center space-y-2">
+                    <input type="password" id="admin-code-input" placeholder="Masukkan Kode Admin"
+                           class="w-2/3 px-3 py-2 border border-gray-300 rounded-lg text-sm text-center focus:ring-red-500 focus:border-red-500">
+                    <button onclick="checkAdminCode()"
+                            class="w-2/3 py-2 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition duration-150">
+                        Masuk
+                    </button>
+                    <p id="admin-error" class="text-xs text-red-500 hidden">Kode salah!</p>
+                </div>
+            </div>
+
+            <!-- Bagian Pengaturan Admin -->
+            <div id="admin-section" class="hidden mt-8 border-t pt-4">
+                 
+                <!-- Pengaturan Waktu Ujian Multi-Subjek -->
+                <div class="mb-6 border-b pb-4">
+                    <h3 class="text-lg font-bold text-red-700 mb-3">🕒 Atur Jadwal Ujian (Multi-Subjek)</h3>
+                    <p class="text-xs text-gray-500 mb-2">Tetapkan jadwal mulai untuk Mata Pelajaran tertentu. (Membutuhkan Koneksi Server)</p>
+                    
+                    <div class="mb-3">
+                        <label for="schedule-subject" class="block text-sm font-medium text-gray-700 mb-1">Mata Pelajaran</label>
+                        <input type="text" id="schedule-subject" placeholder="IPASrules_version = '2';
+service cloud.firestore {
+match /databases/{database}/documents {
+// IZINKAN SEMUA PENGGUNA TERAUTENTIKASI (TERMASUK ANONIM) UNTUK MEMBACA & MENULIS DATA PUBLIK
+// Data publik mencakup: Jadwal Ujian (dibaca siswa) dan Hasil Ujian (ditulis siswa, dibaca admin).
+// KESALAHAN PADA PATH SEBELUMNYA TELAH DIPERBAIKI. Hanya satu {documents=**} yang diperlukan.
+match /artifacts/{appId}/public/data/{documents=**} {
+  // request.auth != null berarti pengguna telah login (bisa anonim)
+  allow read, write: if request.auth != null;
+}
+
+// Aturan default untuk data pribadi (sudah ada, jangan dihapus)
+match /artifacts/{appId}/users/{userId}/{documents=**} {
+  allow read, write: if request.auth.uid == userId;
+}
+
+}
+}
+rules_version = '2';
+service cloud.firestore {
+match /databases/{database}/documents {
+// IZINKAN SEMUA PENGGUNA TERAUTENTIKASI (TERMASUK ANONIM) UNTUK MEMBACA & MENULIS DATA PUBLIK
+// Data publik mencakup: Jadwal Ujian (dibaca siswa) dan Hasil Ujian (ditulis siswa, dibaca admin).
+// KESALAHAN PADA PATH SEBELUMNYA TELAH DIPERBAIKI. Hanya satu {documents=**} yang diperlukan.
+match /artifacts/{appId}/public/data/{documents=**} {
+  // request.auth != null berarti pengguna telah login (bisa anonim)
+  allow read, write: if request.auth != null;
+}
+
+// Aturan default untuk data pribadi (sudah ada, jangan dihapus)
+match /artifacts/{appId}/users/{userId}/{documents=**} {
+  allow read, write: if request.auth.uid == userId;
+}
+
+}
+}
+/ Matematika / Bahasa" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4 mb-3">
+                        <div>
+                            <label for="schedule-date" class="block text-sm font-medium text-gray-700 mb-1">Tanggal Mulai</label>
+                            <input type="date" id="schedule-date" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                        </div>
+                        <div>
+                            <label for="schedule-time" class="block text-sm font-medium text-gray-700 mb-1">Jam Mulai</label>
+                            <input type="time" id="schedule-time" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                        </div>
+                    </div>
+                    
+                    <button id="save-schedule-button" onclick="saveQuizSchedule()" class="w-full py-2 bg-purple-600 text-white font-semibold rounded-lg hover:bg-purple-700 transition duration-150" disabled>
+                        Simpan Jadwal Ujian (Tunggu Server Terhubung)
+                    </button>
+                    <p id="schedule-status" class="text-xs text-green-600 mt-2 hidden text-center">Jadwal berhasil diperbarui!</p>
+                </div>
+                
+                <!-- Daftar Jadwal Aktif -->
+                <div class="mb-6 border-b pb-4">
+                    <h4 class="text-md font-semibold text-gray-700 mb-2">Jadwal Aktif Saat Ini</h4>
+                    <div id="active-schedules-list" class="space-y-2 text-sm">
+                        <p class="text-gray-500 text-center py-2">Memuat jadwal...</p>
+                    </div>
+                </div>
+
+                <!-- Unggah Soal -->
+                <div id="upload-section" class="bg-red-50 p-4 rounded-lg border-red-200 mb-6 border-b pb-4">
+                    <h3 class="text-lg font-bold text-red-700 mb-3">🛠️ Unggah Soal Baru</h3>
+                    <label for="quiz-file-upload" class="block text-sm font-medium text-gray-700 mb-1">Unggah File Soal (JSON)</label>
+                    <input type="file" id="quiz-file-upload" accept=".json" 
+                        class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                    <p class="text-xs text-red-600 mt-1">HATI-HATI: Mengunggah file akan mengubah soal untuk semua siswa!</p>
+                </div>
+
+                <!-- Riwayat Hasil Terbaru -->
+                <div id="history-section">
+                    <h3 class="text-lg font-bold text-gray-700 mb-3">⚡ Semua Hasil Tes Siswa (Real-Time)</h3>
+                    <p class="text-xs text-gray-500 mb-2">Total 5 hasil tes terbaru (Nilai, Benar, Salah tercatat). (Membutuhkan Koneksi Server)</p>
+                    <div id="history-list" class="space-y-2 text-sm">
+                        <!-- Data riwayat dimuat oleh JavaScript -->
+                        <p class="text-gray-500 text-center py-2">Memuat riwayat...</p>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Konten Kuis (Awalnya tersembunyi) -->
+        <div id="quiz-content" class="hidden">
+            <!-- Header Aplikasi -->
+            <header class="text-center mb-8">
+                <h1 class="text-3xl sm:text-4xl font-extrabold text-blue-700 mb-1">Ulangan Cerdas</h1>
+                <p id="subject-display" class="text-gray-500 text-sm sm:text-base mb-3"></p>
+                <p id="student-info" class="text-base font-semibold text-blue-500 mb-4"></p>
+                
+                <div id="progress-bar-container" class="mt-4 bg-gray-200 rounded-full h-2.5">
+                    <div id="progress-bar" class="bg-blue-500 h-2.5 rounded-full transition-all duration-500 ease-out" style="width: 0%;"></div>
+                </div>
+            </header>
+
+            <!-- Area Kuis -->
+            <div id="quiz-area">
+                <!-- Konten diisi oleh JavaScript -->
+            </div>
+
+            <!-- Tombol Navigasi Kuis -->
+            <div id="navigation-buttons" class="mt-8 flex justify-between space-x-4">
+                <button id="prev-button" onclick="goToPrevQuestion()"
+                    class="flex-1 py-3 px-6 bg-gray-400 text-white font-semibold rounded-lg shadow-md hover:bg-gray-500 transition duration-150 ease-in-out disabled:opacity-50"
+                    disabled>
+                    <i class="fas fa-arrow-left mr-2"></i> Sebelumnya
+                </button>
+                <button id="next-button" onclick="goToNextQuestion()"
+                    class="flex-1 py-3 px-6 bg-blue-600 text-white font-semibold rounded-lg shadow-lg hover:bg-blue-700 transition duration-150 ease-in-out disabled:opacity-50"
+                    disabled>
+                    Selanjutnya <i class="fas fa-arrow-right ml-2"></i>
+                </button>
+                <button id="submit-button" onclick="showResultsModal()"
+                    class="flex-1 py-3 px-6 bg-green-600 text-white font-semibold rounded-lg shadow-lg hover:bg-green-700 transition duration-150 ease-in-out hidden" disabled>
+                    Selesai & Nilai
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Hasil Kuis (Awalnya tersembunyi) -->
+    <div id="results-modal" class="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-xl shadow-2xl p-6 sm:p-10 w-full max-w-md transform transition-all duration-300 scale-95 opacity-0" id="modal-content">
+            <h2 class="text-3xl font-bold text-center mb-4 text-blue-700">Ulangan Selesai</h2>
+            <div id="score-display" class="text-center mb-6">
+                <!-- Pesan sederhana akan ditampilkan di sini (Tanpa detail skor) -->
+            </div>
+            <div id="feedback-message" class="text-lg font-semibold text-center mb-6">
+                <!-- Pesan umpan balik akan ditampilkan di sini -->
+            </div>
+
+            <div class="flex flex-col space-y-3">
+                <button onclick="restartQuiz()"
+                    class="w-full py-3 bg-blue-600 text-white font-bold rounded-lg shadow-md hover:bg-blue-700 transition duration-150">
+                    Selesai & Kembali ke Menu
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Logika Kuis dan FIREBASE -->
+    <script type="module">
+        // Import functions from the global scope set up by the module script above
+        const { 
+            initializeApp, getAuth, signInAnonymously, signInWithCustomToken, 
+            onAuthStateChanged, getFirestore, addDoc, onSnapshot, 
+            collection, query, limit, orderBy, serverTimestamp, setLogLevel,
+            setDoc, doc, deleteDoc
+        } = window;
+
+        // --- KONFIGURASI PENTING (DIAMBIL DARI KONFIGURASI PROYEK ANDA) ---
+        
+        // 1. Ambil konfigurasi Firebase dari variabel global, jika tersedia.
+        const externalFirebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {}; 
+        
+        // 2. Ambil appId dari variabel global atau gunakan projectId sebagai fallback.
+        const providedAppId = typeof __app_id !== 'undefined' ? __app_id : externalFirebaseConfig.projectId;
+        
+        // 3. Konfigurasi Firebase lokal (sebagai fallback jika variabel global tidak ada)
+        const YOUR_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyBj6s5o_3nZ7UGRXsA0yGd1MiuvKmbRCMM",
+            authDomain: "aplikasi-ulangan-sd.firebaseapp.com",
+            projectId: "aplikasi-ulangan-sd",
+            storageBucket: "aplikasi-ulangan-sd.appspot.com", 
+            messagingSenderId: "516282089690",
+            appId: "1:516282089690:web:5af8e3a0ce04d7666c25e3", 
+        };
+        
+        // Gunakan konfigurasi eksternal jika ada, jika tidak, gunakan YOUR_FIREBASE_CONFIG
+        const firebaseConfig = (Object.keys(externalFirebaseConfig).length > 0 && externalFirebaseConfig.projectId) 
+            ? externalFirebaseConfig 
+            : YOUR_FIREBASE_CONFIG;
+        
+        // 4. Konstanta lainnya
+        const ADMIN_CODE = "GURU123"; 
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        // Gunakan appId yang disediakan atau default jika gagal
+        const appId = providedAppId || firebaseConfig.projectId || 'default-app-id'; 
+
+        let db = null; 
+        let auth = null; 
+        let userId = null;
+        let isAuthReady = false; // Status siap setelah onAuthStateChanged selesai
+        let isFirebaseConnected = false; 
+        let isAdminMode = false;
+        
+        // Path koleksi Firestore (Sesuai dengan Aturan Keamanan Publik: artifacts/{appId}/public/data/{collection})
+        const BASE_PUBLIC_PATH = `artifacts/${appId}/public/data`;
+        const SCHEDULES_COLLECTION_PATH = `${BASE_PUBLIC_PATH}/admin_quiz_schedules`;
+        const RESULTS_COLLECTION_PATH = `${BASE_PUBLIC_PATH}/admin_quiz_results`;
+        let allScheduledExams = []; 
+        
+        // Data Soal Default 
+        const defaultQuizData = [
+            {
+                question: "Alat pernapasan utama pada manusia adalah...",
+                options: ["Jantung", "Ginjal", "Paru-paru", "Hati"],
+                answer: "Paru-paru"
+            },
+            {
+                question: "Planet terdekat dengan Matahari adalah...",
+                options: ["Bumi", "Mars", "Merkurius", "Venus"],
+                answer: "Merkurius"
+            },
+            {
+                question: "Lambang negara Indonesia adalah...",
+                options: ["Garuda Pancasila", "Peta Indonesia", "Bunga Rafflesia", "Komodo"],
+                answer: "Garuda Pancasila"
+            }
+        ];
+        
+        let quizData = [...defaultQuizData]; 
+        let currentQuestionIndex = 0;
+        let userAnswers = {}; 
+        let studentName = "";
+        let studentClass = "";
+        let studentSubject = ""; 
+
+        // Konstanta DOM
+        const startButton = document.getElementById('start-button');
+        const connectionStatusText = document.getElementById('connection-status-text');
+        const adminSection = document.getElementById('admin-section');
+        const adminLoginSection = document.getElementById('admin-login-section');
+        const adminPrompt = document.getElementById('admin-prompt');
+        const historyList = document.getElementById('history-list');
+        const timeMessage = document.getElementById('time-message');
+        const scheduledTimeDisplay = document.getElementById('scheduled-time-display');
+        const scheduleStatus = document.getElementById('schedule-status');
+        const activeSchedulesList = document.getElementById('active-schedules-list');
+        const subjectScheduleName = document.getElementById('subject-schedule-name');
+        const saveScheduleButton = document.getElementById('save-schedule-button');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        
+        /**
+         * Validasi sederhana konfigurasi Firebase.
+         * @returns {boolean} True jika konfigurasi terlihat valid, False jika tidak.
+         */
+        function isValidFirebaseConfig(config) {
+            return config && config.apiKey && config.projectId;
+        }
+
+        // --- FUNGSI UTAMA: MENGAKTIFKAN TOMBOL SETELAH JS LOAD ---
+        function initializeUi() {
+            // Aktifkan tombol start segera setelah JS dieksekusi (Offline-First)
+            startButton.disabled = false;
+            startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal Default)`;
+            checkQuizEligibility(); // Panggil untuk cek input
+
+            // Cek apakah konfigurasi valid
+            const isConfigValid = isValidFirebaseConfig(firebaseConfig);
+            
+            if (!isConfigValid) {
+                 updateConnectionStatus(false, "❌ Konfigurasi Firebase Tidak Dikenal. Mode Offline.");
+                 isFirebaseConnected = false;
+                 isAuthReady = true;
+            } else {
+                 initializeFirebase(); 
+            }
+        }
+
+        // --- FIREBASE INITIALIZATION & AUTHENTICATION (ASYNCHRONOUS) ---
+        function initializeFirebase() {
+            try {
+                // setLogLevel('debug'); // Uncomment for debugging
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                const connectionTimeout = setTimeout(() => {
+                    if (!isAuthReady) {
+                        isFirebaseConnected = false;
+                        updateConnectionStatus(false, "⚠️ Gagal terhubung ke server (Timeout 7s). Mode Offline.");
+                    }
+                }, 7000); 
+
+                // Logika otentikasi
+                onAuthStateChanged(auth, (user) => {
+                    clearTimeout(connectionTimeout); 
+                    isAuthReady = true; // Auth state telah dikonfirmasi
+                    
+                    if (user) {
+                        userId = user.uid;
+                        isFirebaseConnected = true; 
+                        
+                        updateConnectionStatus(true, `✅ Terhubung. App ID: ${appId} | User ID: ${userId.substring(0, 8)}...`);
+                        
+                        // --- PERBAIKAN PENTING: Panggil pemuatan data di sini setelah Auth siap ---
+                        loadQuizSchedules();
+
+                        // Jika Admin sudah masuk (di-switch), muat hasil
+                        if(isAdminMode) {
+                            loadPastResults();
+                        }
+                        
+                    } else {
+                        // Jika user null
+                        userId = null;
+                        isFirebaseConnected = false; 
+                        updateConnectionStatus(false, `⚠️ Autentikasi Gagal/Belum Siap. Mode Offline.`);
+                        loadQuizSchedules(); // Coba muat data (akan gagal jika rules tidak publik)
+                    }
+                    checkQuizEligibility(); 
+                });
+                
+                // Coba sign in dengan token kustom (dari lingkungan Canvas) atau anonim
+                if (initialAuthToken) {
+                    signInWithCustomToken(auth, initialAuthToken)
+                        .catch((error) => {
+                            console.error("Firebase sign-in with custom token failed:", error);
+                            signInAnonymously(auth); // Coba anonim jika token gagal
+                        });
+                } else {
+                    signInAnonymously(auth)
+                         .catch((error) => {
+                            console.error("Firebase sign-in anonymously failed:", error);
+                        });
+                }
+
+
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+                isFirebaseConnected = false;
+                isAuthReady = true;
+                updateConnectionStatus(false, `❌ Koneksi Gagal: Cek konfigurasi Firebase. Mode Offline.`);
+            }
+        }
+        
+        /**
+         * Memperbarui status koneksi pada UI.
+         */
+        function updateConnectionStatus(success, message) {
+            connectionStatusText.textContent = message;
+            connectionStatusText.classList.remove('text-yellow-600', 'text-green-600', 'text-red-600');
+            loadingSpinner.classList.add('hidden'); 
+
+            if (success) {
+                connectionStatusText.classList.add('text-green-600', 'font-semibold');
+                // Aktifkan fitur Admin yang membutuhkan koneksi
+                saveScheduleButton.disabled = false;
+                saveScheduleButton.textContent = "Simpan Jadwal Ujian";
+            } else {
+                connectionStatusText.classList.add('text-red-600', 'font-semibold');
+                // Nonaktifkan tombol admin jika koneksi gagal
+                saveScheduleButton.disabled = true;
+                saveScheduleButton.textContent = "Simpan Jadwal Ujian (Offline)";
+            }
+        }
+        
+
+        // --- ADMIN MODE LOGIC ---
+
+        window.showAdminPrompt = function(event) {
+            event.preventDefault();
+            adminPrompt.classList.remove('hidden');
+            document.getElementById('admin-code-input').focus();
+        }
+
+        window.checkAdminCode = function() {
+            const code = document.getElementById('admin-code-input').value.trim();
+            if (code === ADMIN_CODE) {
+                isAdminMode = true;
+                adminLoginSection.classList.add('hidden');
+                adminSection.classList.remove('hidden');
+                
+                // HANYA LOAD DATA RIWAYAT KETIKA ADMIN MASUK DAN AUTH SIAP
+                if (isFirebaseConnected && isAuthReady) {
+                     loadPastResults(); 
+                     loadQuizSchedules(); // Panggil ulang untuk refresh view admin
+                } else {
+                     historyList.innerHTML = '<p class="text-red-500 text-center py-2">Tidak dapat memuat riwayat: Mode Offline / Menunggu koneksi.</p>';
+                     activeSchedulesList.innerHTML = '<p class="text-red-500 text-center py-2">Tidak dapat memuat jadwal: Mode Offline / Menunggu koneksi.</p>';
+                }
+
+            } else {
+                const adminError = document.getElementById('admin-error');
+                adminError.classList.remove('hidden');
+                setTimeout(() => adminError.classList.add('hidden'), 3000);
+            }
+        }
+
+        document.getElementById('quiz-file-upload').addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) {
+                quizData = [...defaultQuizData]; 
+                startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal Default)`;
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const content = e.target.result;
+                    const loadedData = JSON.parse(content);
+
+                    if (Array.isArray(loadedData) && loadedData.every(q => q.question && Array.isArray(q.options) && q.answer)) {
+                        quizData = loadedData;
+                        const startMessage = document.getElementById('start-message');
+                        startMessage.textContent = `File soal berhasil dimuat! (${quizData.length} soal)`;
+                        startMessage.classList.remove('hidden', 'text-red-600');
+                        startMessage.classList.add('text-green-600');
+                        startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal Diunggah)`;
+                    } else {
+                        throw new Error("Format file JSON tidak valid.");
+                    }
+                } catch (error) {
+                    quizData = [...defaultQuizData]; 
+                    const startMessage = document.getElementById('start-message');
+                    startMessage.textContent = `ERROR: ${error.message}. Menggunakan soal default.`;
+                    startMessage.classList.remove('hidden', 'text-green-600');
+                    startMessage.classList.add('text-red-600');
+                    startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal Default)`;
+                }
+            };
+            reader.readAsText(file);
+        });
+        
+        // --- JADWAL ULANGAN FIREBASE LOGIC ---
+
+        function loadQuizSchedules() {
+            // PERBAIKAN: Hanya jalankan jika Auth sudah siap dan koneksi tersedia
+            if (!isFirebaseConnected || !db || !isAuthReady) {
+                 activeSchedulesList.innerHTML = '<p class="text-red-500 text-center py-2">Tidak dapat memuat jadwal: Menunggu koneksi/otentikasi server.</p>';
+                 return;
+            }
+
+            const schedulesRef = collection(db, SCHEDULES_COLLECTION_PATH);
+            const q = query(schedulesRef, orderBy("subject", "asc")); 
+
+            // Gunakan onSnapshot untuk real-time update
+            onSnapshot(q, (snapshot) => {
+                allScheduledExams = [];
+                let html = '';
+                // Opsi waktu: hari, bulan, tanggal, jam, menit
+                const timeOptions = { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+                const now = new Date();
+
+                if (snapshot.empty) {
+                    html = '<p class="text-gray-500 text-center py-2">Belum ada jadwal ulangan yang ditetapkan.</p>';
+                } else {
+                    snapshot.docs.forEach((doc) => {
+                        const data = doc.data();
+                        // data.startTime disimpan sebagai string ISO (atau mungkin Firestore Timestamp jika rule lama), 
+                        // kita konversi ke Date.
+                        const startTimeDate = new Date(data.startTime); 
+                        
+                        if (!isNaN(startTimeDate.getTime())) {
+                            allScheduledExams.push({
+                                id: doc.id,
+                                subject: data.subject,
+                                startTime: startTimeDate
+                            });
+                        }
+                        
+                        const isPast = startTimeDate.getTime() <= now.getTime();
+                        const statusClass = isPast ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700';
+                        const statusText = isPast ? 'Dimulai' : 'Terjadwal';
+                        const timeText = !isNaN(startTimeDate.getTime()) ? 
+                            startTimeDate.toLocaleTimeString('id-ID', timeOptions) : 'Waktu Tidak Valid';
+
+                        html += `
+                            <div class="flex justify-between items-center p-3 bg-white rounded-lg border border-gray-200 shadow-sm">
+                                <div>
+                                    <p class="font-bold text-base text-blue-700">${data.subject.toUpperCase()}</p>
+                                    <p class="text-sm text-gray-600">${timeText}</p>
+                                </div>
+                                <div class="flex items-center space-x-2">
+                                    <span class="px-3 py-1 text-xs font-semibold rounded-full ${statusClass}">${statusText}</span>
+                                    ${isAdminMode ? `<button onclick="deleteQuizSchedule('${doc.id}')" class="text-red-500 hover:text-red-700 transition duration-100 p-1 rounded-full bg-red-50" title="Hapus Jadwal">
+                                        &times;
+                                    </button>` : ''}
+                                </div>
+                            </div>
+                        `;
+                    });
+                }
+                activeSchedulesList.innerHTML = html;
+                checkQuizEligibility(); // Periksa kelayakan setiap kali jadwal diperbarui
+            }, (error) => {
+                console.error("Gagal memuat jadwal dari Firestore:", error);
+                // Pesan peringatan keras tentang Aturan Keamanan
+                activeSchedulesList.innerHTML = '<p class="text-red-700 text-center py-2 font-bold">❌ Gagal Memuat Jadwal. MOHON PERIKSA ATURAN KEAMANAN FIRESTORE ANDA!</p>';
+            });
+        }
+
+        window.saveQuizSchedule = async function() {
+            // PERBAIKAN: Hanya jalankan jika Auth sudah siap dan koneksi tersedia
+            if (!isFirebaseConnected || !isAdminMode || !db || !isAuthReady) {
+                scheduleStatus.textContent = "Error: Anda dalam Mode Offline atau belum terotentikasi. Jadwal tidak dapat disimpan.";
+                scheduleStatus.classList.remove('hidden', 'text-green-600');
+                scheduleStatus.classList.add('text-red-600');
+                return;
+            }
+
+            const subjectInput = document.getElementById('schedule-subject').value.trim();
+            const dateInput = document.getElementById('schedule-date').value;
+            const timeInput = document.getElementById('schedule-time').value;
+
+            if (!subjectInput || !dateInput || !timeInput) {
+                scheduleStatus.textContent = "Mohon isi Mata Pelajaran, Tanggal, dan Jam.";
+                scheduleStatus.classList.remove('hidden', 'text-green-600');
+                scheduleStatus.classList.add('text-red-600');
+                return;
+            }
+
+            const combinedDateTimeString = `${dateInput}T${timeInput}:00`;
+            const newScheduledTime = new Date(combinedDateTimeString);
+
+            if (isNaN(newScheduledTime.getTime())) {
+                scheduleStatus.textContent = "Format tanggal/waktu tidak valid.";
+                scheduleStatus.classList.remove('hidden', 'text-green-600');
+                scheduleStatus.classList.add('text-red-600');
+                return;
+            }
+            
+            // Gunakan subjek sebagai ID dokumen (dikonversi ke slug/ID)
+            const docId = subjectInput.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(); 
+
+            try {
+                const scheduleRef = doc(db, SCHEDULES_COLLECTION_PATH, docId);
+                await setDoc(scheduleRef, { 
+                    subject: subjectInput,
+                    startTime: newScheduledTime.toISOString(), // Simpan sebagai string ISO untuk konsistensi
+                    lastUpdated: serverTimestamp() 
+                }, { merge: true });
+
+                const timeOptions = {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'};
+                scheduleStatus.textContent = `Jadwal ${subjectInput} tersimpan: ${newScheduledTime.toLocaleTimeString('id-ID', timeOptions)}`;
+                scheduleStatus.classList.remove('hidden', 'text-red-600');
+                scheduleStatus.classList.add('text-green-600');
+                setTimeout(() => scheduleStatus.classList.add('hidden'), 5000);
+
+            } catch (error) {
+                console.error("Gagal menyimpan jadwal:", error);
+                scheduleStatus.textContent = "Gagal menyimpan jadwal ke server. Cek Aturan Keamanan Firestore (Auth dan Write).";
+                scheduleStatus.classList.remove('hidden', 'text-green-600');
+                scheduleStatus.classList.add('text-red-600');
+            }
+        }
+        
+        window.deleteQuizSchedule = async function(scheduleId) {
+             // PERBAIKAN: Hanya jalankan jika Auth sudah siap dan koneksi tersedia
+            if (!isFirebaseConnected || !isAdminMode || !db || !isAuthReady) return;
+
+            try {
+                await deleteDoc(doc(db, SCHEDULES_COLLECTION_PATH, scheduleId));
+            } catch (error) {
+                console.error("Gagal menghapus jadwal:", error);
+            }
+        }
+
+
+        /**
+         * Memeriksa apakah waktu ulangan untuk mata pelajaran yang dimasukkan sudah tiba.
+         */
+        function checkQuizEligibility() {
+            // Cek 1: Kelengkapan Input Siswa
+            const enteredName = document.getElementById('student-name').value.trim();
+            const enteredClass = document.getElementById('student-class').value.trim();
+            const enteredSubject = document.getElementById('student-subject').value.trim();
+            const hasInput = enteredName && enteredClass && enteredSubject;
+            
+            if (!hasInput) {
+                startButton.disabled = true;
+                timeMessage.classList.add('hidden');
+                return; 
+            }
+
+            // Input lengkap, tombol AKTIF (kecuali dibatalkan oleh Jadwal)
+            startButton.disabled = false;
+            timeMessage.classList.add('hidden');
+
+            // Cek 2: Jadwal (Hanya berlaku jika ada koneksi Firebase dan Auth siap)
+            if (!isFirebaseConnected || !isAuthReady || allScheduledExams.length === 0) {
+                startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal)`;
+                return;
+            }
+            
+            // Jika Online, cek jadwal
+            startButton.textContent = `Mulai Ulangan Sekarang (${quizData.length} Soal)`;
+            const subjectScheduleData = allScheduledExams.find(
+                sch => sch.subject.toUpperCase() === enteredSubject.toUpperCase()
+            );
+
+            let scheduledTimeForSubject = null;
+            if (subjectScheduleData) {
+                scheduledTimeForSubject = subjectScheduleData.startTime;
+            }
+
+            if (!scheduledTimeForSubject) {
+                // Tidak ada jadwal yang ditemukan untuk subjek ini, ulangan diizinkan
+                return;
+            }
+
+            // 3. Bandingkan waktu
+            const now = new Date();
+            const timeOptions = { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+            
+            if (scheduledTimeForSubject.getTime() > now.getTime()) {
+                // Belum Waktunya Ujian
+                startButton.disabled = true;
+                timeMessage.classList.remove('hidden');
+                
+                const formattedTime = scheduledTimeForSubject.toLocaleTimeString('id-ID', timeOptions);
+                subjectScheduleName.textContent = enteredSubject;
+                scheduledTimeDisplay.textContent = formattedTime;
+            } 
+        }
+
+        // --- Event Listener untuk Input Subjek dan Keperluan Start Button ---
+        document.getElementById('student-name').addEventListener('input', checkQuizEligibility);
+        document.getElementById('student-class').addEventListener('input', checkQuizEligibility);
+        document.getElementById('student-subject').addEventListener('input', checkQuizEligibility);
+
+
+        // --- FIREBASE DATA HANDLING (RESULTS) ---
+
+        async function saveResultToFirestore(correctCount, percentage) {
+             // PERBAIKAN: Hanya jalankan jika Auth sudah siap dan koneksi tersedia
+            if (!isFirebaseConnected || !userId || !db || !isAuthReady) {
+                console.warn("Firestore: Mode Offline/Koneksi Gagal. Hasil tidak disimpan ke server.");
+                return;
+            }
+
+            const totalQuestions = quizData.length;
+            const incorrectCount = totalQuestions - correctCount; 
+
+            const resultData = {
+                studentName: studentName,
+                studentClass: studentClass,
+                studentSubject: studentSubject,
+                scorePercentage: percentage,
+                correctCount: correctCount,
+                incorrectCount: incorrectCount, 
+                totalQuestions: totalQuestions,
+                date: serverTimestamp(),
+                submittedBy: userId 
+            };
+            
+            try {
+                const publicCollection = collection(db, RESULTS_COLLECTION_PATH);
+                await addDoc(publicCollection, resultData);
+
+                console.log("Hasil tes berhasil disimpan di Firestore.");
+            } catch (e) {
+                console.error("Gagal menyimpan hasil tes ke Firestore: ", e);
+            }
+        }
+
+        function loadPastResults() {
+             // PERBAIKAN: Hanya jalankan jika Auth sudah siap dan koneksi tersedia
+            if (!isFirebaseConnected || !isAdminMode || !db || !isAuthReady) {
+                 historyList.innerHTML = '<p class="text-red-500 text-center py-2">Tidak dapat memuat riwayat: Menunggu otentikasi/koneksi.</p>';
+                 return;
+            }
+            
+            const resultsCollection = collection(db, RESULTS_COLLECTION_PATH);
+            // Gunakan orderBy("date", "desc") - pastikan bidang "date" ada di semua dokumen
+            const q = query(resultsCollection, orderBy("date", "desc"), limit(5)); 
+
+            onSnapshot(q, (snapshot) => {
+                let html = '';
+                if (snapshot.empty) {
+                    html = '<p class="text-gray-500 text-center py-2">Belum ada riwayat tes yang masuk.</p>';
+                } else {
+                    snapshot.docs.forEach((doc) => {
+                        const data = doc.data();
+                        
+                        // Konversi Firestore Timestamp atau biarkan null jika tidak ada
+                        let dateText = 'N/A';
+                        if (data.date && data.date.seconds) {
+                            dateText = new Date(data.date.seconds * 1000).toLocaleDateString("id-ID");
+                        } else if (data.date instanceof Date) {
+                             dateText = data.date.toLocaleDateString("id-ID");
+                        }
+                        
+                        let badgeColor = 'bg-gray-200 text-gray-800';
+                        if (data.scorePercentage >= 80) {
+                            badgeColor = 'bg-green-100 text-green-700';
+                        } else if (data.scorePercentage >= 60) {
+                            badgeColor = 'bg-yellow-100 text-yellow-700';
+                        } else {
+                            badgeColor = 'bg-red-100 text-red-700';
+                        }
+
+                        const detailCounts = (data.correctCount !== undefined && data.incorrectCount !== undefined) ? 
+                            `<span class="text-xs text-gray-500 ml-2">(${data.correctCount} B, ${data.incorrectCount} S)</span>` : '';
+
+
+                        html += `
+                            <div class="flex justify-between items-center p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-blue-300 transition duration-100">
+                                <div>
+                                    <p class="font-semibold text-sm">${data.studentName} (${data.studentClass}) ${detailCounts}</p>
+                                    <p class="text-xs text-gray-500">${data.studentSubject} | ${dateText}</p>
+                                </div>
+                                <span class="px-3 py-1 text-xs font-bold rounded-full ${badgeColor}">
+                                    ${data.scorePercentage}%
+                                </span>
+                            </div>
+                        `;
+                    });
+                }
+                historyList.innerHTML = html;
+            }, (error) => {
+                // Tampilkan pesan error spesifik dari konsol
+                historyList.innerHTML = `<p class="text-red-700 text-center py-2 font-bold">❌ Gagal Memuat Riwayat. MOHON PERIKSA ATURAN KEAMANAN FIRESTORE ANDA!</p>`;
+                console.error("Error loading past results:", error);
+            });
+        }
+
+
+        // --- FUNGSI LOGIKA KUIS (START, RENDER, ETC.) ---
+
+        window.startQuiz = function() {
+            // Cek kelengkapan input
+            const nameInput = document.getElementById('student-name');
+            const classInput = document.getElementById('student-class');
+            const subjectElement = document.getElementById('student-subject');
+
+            if (!nameInput.value.trim() || !classInput.value.trim() || !subjectElement.value.trim()) {
+                const startMessage = document.getElementById('start-message');
+                startMessage.textContent = "Mohon isi Nama, Kelas, dan Mata Pelajaran.";
+                startMessage.classList.remove('hidden', 'text-green-600');
+                startMessage.classList.add('text-red-600');
+                return;
+            }
+
+            // Cek jadwal hanya jika koneksi online dan Auth siap
+            if (isFirebaseConnected && isAuthReady) {
+                const subjectInput = subjectElement.value.trim();
+                const subjectSchedule = allScheduledExams.find(sch => sch.subject.toUpperCase() === subjectInput.toUpperCase());
+                const now = new Date();
+
+                if (subjectSchedule && subjectSchedule.startTime.getTime() > now.getTime()) {
+                    console.error("Percobaan bypass: Ulangan belum dimulai sesuai jadwal.");
+                    document.getElementById('start-message').textContent = `Ulangan ${subjectInput} belum dimulai. Harap tunggu jadwal yang ditentukan.`;
+                    document.getElementById('start-message').classList.remove('hidden');
+                    return;
+                }
+            }
+
+
+            studentName = nameInput.value.trim();
+            studentClass = classInput.value.trim();
+            studentSubject = subjectElement.value.trim(); 
+
+            if (quizData.length === 0) {
+                 const startMessage = document.getElementById('start-message');
+                 startMessage.textContent = "ERROR: Tidak ada soal yang dimuat.";
+                 startMessage.classList.remove('hidden', 'text-green-600');
+                 startMessage.classList.add('text-red-600');
+                 return;
+            }
+            
+            currentQuestionIndex = 0;
+            userAnswers = {};
+
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('quiz-content').classList.remove('hidden');
+            
+            document.getElementById('student-info').textContent = `Siswa: ${studentName} | Kelas: ${studentClass}`;
+            document.getElementById('subject-display').textContent = `Mata Pelajaran: ${studentSubject} ${isFirebaseConnected ? "" : "(Mode Offline)"}`;
+            
+            renderQuestion();
+        }
+
+        function renderQuestion() {
+            const quizArea = document.getElementById('quiz-area');
+            const questionData = quizData[currentQuestionIndex];
+            const totalQuestions = quizData.length;
+            const currentAnswer = userAnswers[currentQuestionIndex];
+
+            const imageHtml = questionData.image ? 
+                `<div class="mb-4 flex flex-col items-center p-3 border border-gray-100 rounded-lg bg-gray-50">
+                    <img src="${questionData.image}" alt="Gambar Soal" class="max-w-full h-auto rounded-lg shadow-md max-h-56 object-contain" 
+                        onerror="this.onerror=null;this.src='https://placehold.co/300x200/94A3B8/FFFFFF?text=Gambar+Tidak+Tersedia';" />
+                    <p class="text-xs text-gray-400 mt-2">Gambar Soal</p>
+                </div>` 
+                : '';
+
+            quizArea.innerHTML = `
+                <div class="mb-6">
+                    <p class="text-lg font-medium text-gray-600 mb-2">Pertanyaan ${currentQuestionIndex + 1} dari ${totalQuestions}</p>
+                    <h2 class="text-xl sm:text-2xl font-bold text-gray-800">${questionData.question}</h2>
+                </div>
+                ${imageHtml}
+                <div id="options-container" class="flex flex-col space-y-3">
+                    ${questionData.options.map((option, index) => `
+                        <button onclick="selectAnswer(${currentQuestionIndex}, '${option.replace(/'/g, "\\'")}')"
+                            data-option="${option.replace(/'/g, "\\'")}"
+                            class="answer-button w-full text-left py-3 px-4 border-2 border-gray-300 rounded-lg text-gray-700 font-semibold
+                            ${currentAnswer === option ? 'selected border-blue-600 bg-blue-50' : 'bg-white hover:bg-gray-100'}">
+                            ${String.fromCharCode(65 + index)}. ${option}
+                        </button>
+                    `).join('')}
+                </div>
+            `;
+
+            updateNavigationButtons();
+            updateProgressBar();
+        }
+
+        window.selectAnswer = function(index, answer) {
+            userAnswers[index] = answer;
+            
+            const optionsContainer = document.getElementById('options-container');
+            if (!optionsContainer) return;
+
+            const buttons = optionsContainer.querySelectorAll('.answer-button');
+
+            buttons.forEach(button => {
+                button.classList.remove('selected', 'border-blue-600', 'bg-blue-50');
+                button.classList.add('border-gray-300', 'bg-white', 'hover:bg-gray-100');
+            });
+
+            const selectedButton = optionsContainer.querySelector(`[data-option="${answer.replace(/'/g, "\\'") }"]`);
+            if (selectedButton) {
+                selectedButton.classList.add('selected', 'border-blue-600', 'bg-blue-50');
+                selectedButton.classList.remove('border-gray-300', 'bg-white', 'hover:bg-gray-100');
+            }
+
+            updateNavigationButtons();
+        }
+        
+        function updateNavigationButtons() {
+            const isLastQuestion = currentQuestionIndex === quizData.length - 1;
+
+            document.getElementById('prev-button').disabled = currentQuestionIndex === 0;
+
+            if (isLastQuestion) {
+                document.getElementById('next-button').classList.add('hidden');
+                document.getElementById('submit-button').classList.remove('hidden');
+                document.getElementById('submit-button').disabled = !userAnswers[currentQuestionIndex];
+            } else {
+                document.getElementById('next-button').classList.remove('hidden');
+                document.getElementById('submit-button').classList.add('hidden');
+                document.getElementById('next-button').disabled = !userAnswers[currentQuestionIndex];
+            }
+        }
+
+        function calculateScore() {
+            let correctCount = 0;
+            quizData.forEach((question, index) => {
+                const userAnswer = userAnswers[index];
+                if (userAnswer === question.answer) {
+                    correctCount++;
+                }
+            });
+
+            const totalQuestions = quizData.length;
+            const incorrectCount = totalQuestions - correctCount; 
+            const score = (correctCount / totalQuestions) * 100;
+            const percentage = Math.round(score);
+
+            // Coba simpan hasil ke Firestore
+            saveResultToFirestore(correctCount, percentage); 
+
+            let feedback = "";
+            let emoji = "";
+
+            if (percentage === 100) {
+                feedback = "Hebat! Kamu mendapatkan hasil sempurna. Kerja bagus!";
+                emoji = "🎉";
+            } else if (percentage >= 80) {
+                feedback = "Fantastis! Kamu sudah sangat baik. Pertahankan prestasimu!";
+                emoji = "👍";
+            } else if (percentage >= 60) {
+                feedback = "Bagus! Kamu sudah mencapai target. Sedikit lagi menuju sempurna!";
+                emoji = "😊";
+            } else {
+                feedback = "Terus semangat belajar, ya! Hasilmu telah direkam untuk evaluasi guru.";
+                emoji = "📚";
+            }
+
+            let serverStatusText = isFirebaseConnected 
+                ? "Hasil Anda telah direkam dan detail skor (benar/salah) hanya dapat dilihat oleh Guru/Admin."
+                : "<span class='text-red-500'>⚠️ Hasil hanya tersimpan di perangkat Anda. Guru/Admin tidak dapat melihat riwayat ulangan ini.</span>";
+
+            document.getElementById('score-display').innerHTML = `
+                <p class="text-xl font-semibold text-gray-700 mb-2">${studentSubject}</p>
+                <p class="text-lg font-semibold text-gray-700 mb-4">Siswa: ${studentName} | Kelas ${studentClass}</p>
+                
+                <div class="flex justify-center items-center text-3xl font-extrabold text-blue-700 py-6 border-y-2 border-blue-100 my-4">
+                    <span>ULANGAN SELESAI</span>
+                </div>
+                
+                <div class="text-base text-gray-700 mt-4">${serverStatusText}</div>
+            `;
+
+            document.getElementById('feedback-message').innerHTML = `<span class="text-2xl">${emoji}</span> ${feedback}`;
+
+            return correctCount;
+        }
+
+        function updateProgressBar() {
+            const totalQuestions = quizData.length;
+            const progress = (currentQuestionIndex + 1) / totalQuestions * 100;
+            document.getElementById('progress-bar').style.width = `${progress}%`;
+        }
+
+        window.goToPrevQuestion = function() {
+            if (currentQuestionIndex > 0) {
+                currentQuestionIndex--;
+                renderQuestion();
+            }
+        }
+
+        window.goToNextQuestion = function() {
+            if (currentQuestionIndex < quizData.length - 1) {
+                currentQuestionIndex++;
+                renderQuestion();
+            }
+        }
+
+        window.showResultsModal = function() {
+            calculateScore(); 
+            document.getElementById('results-modal').classList.remove('hidden');
+            setTimeout(() => {
+                document.getElementById('modal-content').classList.remove('scale-95', 'opacity-0');
+                document.getElementById('modal-content').classList.add('scale-100', 'opacity-100');
+            }, 10);
+        }
+
+        window.closeModal = function() {
+            document.getElementById('modal-content').classList.remove('scale-100', 'opacity-100');
+            document.getElementById('modal-content').classList.add('scale-95', 'opacity-0');
+            setTimeout(() => {
+                document.getElementById('results-modal').classList.add('hidden');
+            }, 300); 
+        }
+
+        window.restartQuiz = function() {
+            // Sembunyikan konten kuis, tampilkan layar awal
+            document.getElementById('quiz-content').classList.add('hidden');
+            document.getElementById('start-screen').classList.remove('hidden');
+            
+            // Reset UI Admin jika bukan mode admin
+            if (!isAdminMode) {
+                adminSection.classList.add('hidden');
+                adminLoginSection.classList.remove('hidden');
+                adminPrompt.classList.add('hidden');
+                document.getElementById('admin-code-input').value = '';
+                // Pengecekan status Auth sudah dilakukan di dalam fungsi load
+                if (isAuthReady && isFirebaseConnected) {
+                    loadPastResults(); 
+                    loadQuizSchedules();
+                }
+            } else {
+                 // Di mode admin, pastikan data dimuat ulang juga
+                 if (isAuthReady && isFirebaseConnected) {
+                    loadPastResults();
+                    loadQuizSchedules();
+                 }
+            }
+
+            // Reset status kuis
+            currentQuestionIndex = 0;
+            userAnswers = {};
+            
+            checkQuizEligibility(); // Cek lagi status kelayakan waktu
+            closeModal();
+            document.getElementById('start-message').classList.add('hidden'); 
+        }
+        
+        // --- Panggil fungsi inisialisasi ketika DOM siap ---
+        window.onload = initializeUi;
+
+        // Interval untuk cek kelayakan tombol setiap detik (penting untuk fitur jadwal)
+        setInterval(checkQuizEligibility, 1000); 
+    </script>
+</body>
+</html>
+
